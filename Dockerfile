@@ -16,7 +16,7 @@ COPY startup.sh .
 
 RUN pip install pipenv
 COPY Pipfile* ./
-RUN pipenv install
+RUN pipenv sync
 
 COPY test_tracks ./test_tracks
 COPY src/* ./
