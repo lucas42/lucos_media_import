@@ -1,8 +1,8 @@
 #! /usr/local/bin/python3
 
 import os, sys, signal
-from logic import scan_insert_file
-import images
+from logic import scan_folder
+import image_api
 from loganne import loganneRequest
 from schedule_tracker import updateScheduleTracker
 from checkpoint import load_checkpoint, save_checkpoint, clear_checkpoint
@@ -76,15 +76,7 @@ if in_progress_name in top_level_entries:
 
 # Step 1: process files directly in the root directory (if not already done)
 if not checkpoint["root_files_done"]:
-	for name in top_level_entries:
-		path = os.path.join(dirpath, name)
-		if not os.path.isfile(path):
-			continue
-		try:
-			scan_insert_file(path)
-		except Exception as error:
-			print("\033[91m ["+datetime.now().isoformat()+"] "+type(error).__name__ + " " + str(error) + " " + path + "\033[0m", file=sys.stderr)
-			errorCount += 1
+	errorCount += scan_folder(dirpath, [name for name in top_level_entries if os.path.isfile(os.path.join(dirpath, name))])
 	checkpoint["root_files_done"] = True
 	save_checkpoint(checkpoint)
 
@@ -113,17 +105,8 @@ for top_dir in top_level_entries:
 	# mirrors the library-root handling above, since a directory can hold a large number
 	# of loose files with no subdirectories at all (e.g. `bandcamp`, `songbird`).
 	if not current["root_files_done"]:
-		for name in sorted(os.listdir(top_dir_path)):
-			if name.startswith('.'):
-				continue
-			path = os.path.join(top_dir_path, name)
-			if not os.path.isfile(path):
-				continue
-			try:
-				scan_insert_file(path)
-			except Exception as error:
-				print("\033[91m ["+datetime.now().isoformat()+"] "+type(error).__name__ + " " + str(error) + " " + path + "\033[0m", file=sys.stderr)
-				errorCount += 1
+		names = [name for name in sorted(os.listdir(top_dir_path)) if not name.startswith('.') and os.path.isfile(os.path.join(top_dir_path, name))]
+		errorCount += scan_folder(top_dir_path, names)
 		current["root_files_done"] = True
 		save_checkpoint(checkpoint)
 
@@ -136,13 +119,7 @@ for top_dir in top_level_entries:
 			# Ignore hidden files and directories
 			files = [f for f in files if not f[0] == '.']
 			dirs[:] = [d for d in dirs if not d[0] == '.']
-			for name in files:
-				try:
-					path = os.path.join(root, name)
-					scan_insert_file(path)
-				except Exception as error:
-					print("\033[91m ["+datetime.now().isoformat()+"] "+type(error).__name__ + " " + str(error) + " " + path + "\033[0m", file=sys.stderr)
-					errorCount += 1
+			errorCount += scan_folder(root, files)
 		current["completed_subdirs"].append(subdir)
 		save_checkpoint(checkpoint)
 
@@ -154,8 +131,8 @@ for top_dir in top_level_entries:
 # and post result to schedule-tracker.
 clear_checkpoint()
 message = "Import encountered "+str(errorCount)+" errors"
-if images.given_up():
+if image_api.given_up():
 	message += ", and gave up sending art to lucos_images"
-updateScheduleTracker(success=(errorCount == 0 and not images.given_up()), message=message, job_name="all_files", frequency=(7 * 24 * 60 * 60))
+updateScheduleTracker(success=(errorCount == 0 and not image_api.given_up()), message=message, job_name="all_files", frequency=(7 * 24 * 60 * 60))
 
 os.remove("import.lock")

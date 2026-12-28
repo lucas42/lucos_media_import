@@ -2,8 +2,8 @@
 
 import os, sys
 from datetime import datetime, timedelta
-from logic import scan_insert_file
-import images
+from logic import scan_insert_file, scan_folder
+import image_api
 from schedule_tracker import updateScheduleTracker
 
 
@@ -30,19 +30,29 @@ errorCount = 0
 
 print("["+datetime.now().isoformat()+"] Starting new_files scan of "+dirpath)
 recent_files = []
+new_folders = []
 for root, dirs, files in os.walk(dirpath):
 	# Build a list of directories which have recently been modified
 	# Ensuring os.walk dosen't decend into the other directories
 	dirs[:] = [d for d in dirs if isRecent(root, d)]
-	for name in files:
+	visible_files = [name for name in files if not name.startswith(".")]
+	recent_names = []
+	for name in visible_files:
 		try:
 			if isRecent(root, name):
-				recent_files.append(os.path.join(root, name))
+				recent_names.append(name)
 		except Exception as error:
 			print("\033[91m ["+datetime.now().isoformat()+"] "+type(error).__name__ + " " + str(error) + " " + name + "\033[0m", file=sys.stderr)
 			errorCount += 1
+	# A folder where everything is recent is new, so scan it as a whole to pick up its cover
+	if recent_names and len(recent_names) == len(visible_files):
+		new_folders.append((root, visible_files))
+	else:
+		recent_files += [os.path.join(root, name) for name in recent_names]
 
 # Scan the files after building the recent list, so time spent scanning doesn't cause some files to no longer be classed as recent
+for folder, names in new_folders:
+	errorCount += scan_folder(folder, names)
 for file in recent_files:
 	try:
 		scan_insert_file(file)
@@ -51,6 +61,6 @@ for file in recent_files:
 		errorCount += 1
 
 message = "New files import encountered "+str(errorCount)+" errors"
-if images.given_up():
+if image_api.given_up():
 	message += ", and gave up sending art to lucos_images"
-updateScheduleTracker(success=(errorCount == 0 and not images.given_up()), message=message, job_name="new_files", frequency=60)
+updateScheduleTracker(success=(errorCount == 0 and not image_api.given_up()), message=message, job_name="new_files", frequency=60)

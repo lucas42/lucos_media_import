@@ -26,6 +26,10 @@ To test the script logic with worrying about cronjobs.
 
 Set `entrypoint: pipenv run python -u import.py` in the docker compose file (or equivalent)
 
+## Images
+
+Art embedded in a file is set as the track's image.  The weekly scan, and the scan of new files when a whole folder is new, also send each folder's cover to set as the album's image: the only JPEG or PNG in the folder, or the first one with `cover`, `folder` or `front` in its name (and not `back`, `cd`, `inside`, `inlay` or `rear`).  Neither replaces an existing image.
+
 ## Running locally
 
 Run `pipenv install` to setup
@@ -45,7 +49,7 @@ For local development, these should be stored in a .env file
 * _**MEDIA_PREFIX**_ Added to the start of each track's local path to form the url for that track
 * _**MEDIA_API**_ URL of an instance of [lucos_media_metadata_api](https://github.com/lucas42/lucos_media_metadata_api)
 * _**TRACK_KEY**_ The field to use as the primary key when sending track metadata to the API.  Defaults to _fingerprint_; other option is _url_.
-* _**IMAGES_ORIGIN**_ Base URL of an instance of lucos_images.  Embedded album art is sent there
+* _**IMAGES_ORIGIN**_ Base URL of an instance of lucos_images.  Embedded album art and folder covers are sent there
 * _**KEY_LUCOS_IMAGES**_ Key for lucos_images, with the scope `images:write`
 
 ## File structure
