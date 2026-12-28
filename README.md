@@ -9,6 +9,7 @@ Scans the filesystem for audio files and writes metadata about them to an API.
 ## Remote Dependencies
 
 * [lucos_media_metadata_api](https://github.com/lucas42/lucos_media_metadata_api)
+* [lucos_images](https://github.com/lucas42/lucos_images) (only for `artist_images.py`)
 
 ## Build-time Dependencies (Installed by Dockerfile)
 
@@ -24,6 +25,12 @@ Scans the filesystem for audio files and writes metadata about them to an API.
 To test the script logic with worrying about cronjobs.
 
 Set `entrypoint: pipenv run python -u import.py` in the docker compose file (or equivalent)
+
+## Moving the artist photos to lucos_images
+
+`artist_images.py` is a one-off.  It sends the artist photos and default images from staticmedia.l42.eu to lucos_images, and sets each photo on its artist.  It doesn't replace an artist's image, and is safe to run again.
+
+`docker compose exec media_importer pipenv run python -u artist_images.py`
 
 ## Running locally
 
@@ -44,6 +51,8 @@ For local development, these should be stored in a .env file
 * _**MEDIA_PREFIX**_ Added to the start of each track's local path to form the url for that track
 * _**MEDIA_API**_ URL of an instance of [lucos_media_metadata_api](https://github.com/lucas42/lucos_media_metadata_api)
 * _**TRACK_KEY**_ The field to use as the primary key when sending track metadata to the API.  Defaults to _fingerprint_; other option is _url_.
+* _**IMAGES_ORIGIN**_ Base URL of an instance of lucos_images.  Only used by `artist_images.py`
+* _**KEY_LUCOS_IMAGES**_ Key for lucos_images, with the scope `images:write`.  Only used by `artist_images.py`
 
 ## File structure
 
