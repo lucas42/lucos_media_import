@@ -28,7 +28,7 @@ Set `entrypoint: pipenv run python -u import.py` in the docker compose file (or 
 
 ## Images
 
-Art embedded in a file is set as the track's image.  The weekly scan also sends each folder's cover to set as the album's image: the only JPEG or PNG in the folder, or the first one with `cover`, `folder` or `front` in its name (and not `back`, `cd`, `inside`, `inlay` or `rear`).  Neither replaces an existing image.
+Art embedded in a file is set as the track's image.  The weekly scan, and the scan of new files when a whole folder is new, also send each folder's cover to set as the album's image: the only JPEG or PNG in the folder, or the first one with `cover`, `folder` or `front` in its name (and not `back`, `cd`, `inside`, `inlay` or `rear`).  Neither replaces an existing image.
 
 ## Running locally
 

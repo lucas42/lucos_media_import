@@ -2,7 +2,7 @@
 
 import os, sys, signal
 from logic import scan_folder
-import images
+import image_api
 from loganne import loganneRequest
 from schedule_tracker import updateScheduleTracker
 from checkpoint import load_checkpoint, save_checkpoint, clear_checkpoint
@@ -131,8 +131,8 @@ for top_dir in top_level_entries:
 # and post result to schedule-tracker.
 clear_checkpoint()
 message = "Import encountered "+str(errorCount)+" errors"
-if images.given_up():
+if image_api.given_up():
 	message += ", and gave up sending art to lucos_images"
-updateScheduleTracker(success=(errorCount == 0 and not images.given_up()), message=message, job_name="all_files", frequency=(7 * 24 * 60 * 60))
+updateScheduleTracker(success=(errorCount == 0 and not image_api.given_up()), message=message, job_name="all_files", frequency=(7 * 24 * 60 * 60))
 
 os.remove("import.lock")

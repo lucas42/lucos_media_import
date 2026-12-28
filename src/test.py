@@ -26,10 +26,10 @@ os.environ["ENVIRONMENT"] = "testing"
 
 # Units under test
 from logic import scan_file, scan_insert_file
-import images
+import image_api, media_api
 
 # Most tests aren't about art, so never send any to lucos_images
-no_art_sent = patch('images.requests.put', side_effect=AssertionError("Unexpected request to lucos_images"))
+no_art_sent = patch('image_api.session.put', side_effect=AssertionError("Unexpected request to lucos_images"))
 
 testcases = [
 	{
@@ -404,10 +404,10 @@ def fake_images(url, **kwargs):
 class ArtTestCase(unittest.TestCase):
 	def setUp(self):
 		self.tmpdir = tempfile.TemporaryDirectory()
-		images.failures_in_a_row = 0
+		image_api.failures_in_a_row = 0
 
 	def tearDown(self):
-		images.failures_in_a_row = 0
+		image_api.failures_in_a_row = 0
 		self.tmpdir.cleanup()
 
 	def track(self, extension, art=True):
@@ -430,7 +430,7 @@ class ArtTestCase(unittest.TestCase):
 			audio_file.save()
 
 	def scan(self, path, put=fake_images):
-		with patch('images.requests.put', side_effect=put) as mock_put, patch('logic.insertTrack') as mock_insert:
+		with patch('image_api.session.put', side_effect=put) as mock_put, patch('logic.insertTrack') as mock_insert:
 			scan_insert_file(path)
 		mock_insert.assert_called_once()
 		return mock_insert.call_args[0][0]["tags"], mock_put
@@ -464,7 +464,7 @@ class TestEmbeddedArt(ArtTestCase):
 	def test_img_is_only_set_where_missing(self):
 		# The API's `If-None-Match: *` is what stops an existing img being replaced
 		path = self.track("mp3")
-		with patch('images.requests.put', side_effect=fake_images), patch('media_api.session.put') as api_put:
+		with patch('image_api.session.put', side_effect=fake_images), patch('media_api.session.put') as api_put:
 			scan_insert_file(path)
 		self.assertEqual(api_put.call_args.kwargs["headers"]["If-None-Match"], "*")
 		self.assertEqual(json.loads(api_put.call_args.kwargs["data"])["tags"]["img"], [{"name": ART_URL}])
@@ -480,40 +480,40 @@ class TestEmbeddedArt(ArtTestCase):
 
 	def test_refused_image_is_not_counted_against_lucos_images(self):
 		path = self.track("mp3")
-		for _ in range(images.FAILURE_LIMIT + 1):
+		for _ in range(image_api.FAILURE_LIMIT + 1):
 			tags, put = self.scan(path, put=lambda *a, **k: images_response(415))
 			self.assertNotIn("img", tags)
 			put.assert_called_once()
-		self.assertFalse(images.given_up())
+		self.assertFalse(image_api.given_up())
 
 	def test_gives_up_after_five_failures_in_a_row(self):
 		path = self.track("mp3")
 		for failure in [requests.ConnectionError(), images_response(500), images_response(401), images_response(403)]:
 			with self.subTest(failure):
-				images.failures_in_a_row = 0
+				image_api.failures_in_a_row = 0
 				def put(*args, **kwargs):
 					if isinstance(failure, Exception):
 						raise failure
 					return failure
-				for attempt in range(images.FAILURE_LIMIT):
-					self.assertFalse(images.given_up())
+				for attempt in range(image_api.FAILURE_LIMIT):
+					self.assertFalse(image_api.given_up())
 					tags, _ = self.scan(path, put=put)
 					self.assertNotIn("img", tags)
-				self.assertTrue(images.given_up())
+				self.assertTrue(image_api.given_up())
 				_, mock_put = self.scan(path, put=put)
 				mock_put.assert_not_called()
 
 	def test_a_success_resets_the_count(self):
 		path = self.track("mp3")
 		for _ in range(2):
-			for _ in range(images.FAILURE_LIMIT - 1):
+			for _ in range(image_api.FAILURE_LIMIT - 1):
 				self.scan(path, put=lambda *a, **k: images_response(500))
 			self.scan(path)
-		self.assertFalse(images.given_up())
+		self.assertFalse(image_api.given_up())
 
 	@patch('schedule_tracker.updateScheduleTracker')
 	def test_giving_up_is_reported_as_a_failure(self, mock_tracker):
-		images.failures_in_a_row = images.FAILURE_LIMIT
+		image_api.failures_in_a_row = image_api.FAILURE_LIMIT
 		with patch.dict(os.environ, {"MEDIA_DIRECTORY": self.tmpdir.name}):
 			runpy.run_path("new_files.py", run_name="new_files_under_test")
 		self.assertFalse(mock_tracker.call_args.kwargs["success"])
@@ -549,7 +549,7 @@ class TestFolderCover(ArtTestCase):
 		shutil.copy(ART_PATH, os.path.join(self.tmpdir.name, "cover.jpg"))
 
 	def scan_folder(self, api=None, put=fake_images):
-		with patch('images.requests.put', side_effect=put) as images_put, patch('logic.insertTrack'), patch('media_api.session.put') as api_put:
+		with patch('image_api.session.put', side_effect=put) as images_put, patch('logic.insertTrack'), patch('media_api.session.put') as api_put:
 			api_put.side_effect = [api or album_response(200)]
 			errors = scan_folder(self.tmpdir.name, sorted(os.listdir(self.tmpdir.name)))
 		return errors, images_put, api_put
@@ -585,7 +585,7 @@ class TestFolderCover(ArtTestCase):
 			errors, _, api_put = self.scan_folder(put=lambda *a, **k: failure)
 			self.assertEqual(errors, 0)
 			api_put.assert_not_called()
-		self.assertEqual(images.failures_in_a_row, 2)
+		self.assertEqual(image_api.failures_in_a_row, 2)
 
 	def test_no_matching_album_is_not_an_error(self):
 		errors, _, _ = self.scan_folder(api=album_response(404, {"code": "no_match"}))
@@ -596,6 +596,45 @@ class TestFolderCover(ArtTestCase):
 			with self.subTest(failure):
 				errors, _, _ = self.scan_folder(api=failure)
 				self.assertEqual(errors, 1)
+
+class TestImageApiSession(unittest.TestCase):
+	def test_retries_like_the_media_api(self):
+		retries = image_api.session.get_adapter(image_api.apiurl+"/images/x").max_retries
+		media_retries = media_api.session.get_adapter(media_api.apiurl+"/v3/tracks").max_retries
+		self.assertEqual((retries.total, retries.status_forcelist), (media_retries.total, media_retries.status_forcelist))
+
+class TestNewFilesFolders(ArtTestCase):
+	def run_new_files(self, old=()):
+		"""Runs new_files.py over a folder holding a track and a cover, with the named files made to look old."""
+		shutil.copy("test_tracks/A Testing Day.mp3", self.tmpdir.name)
+		shutil.copy(ART_PATH, os.path.join(self.tmpdir.name, "cover.jpg"))
+		open(os.path.join(self.tmpdir.name, ".hidden"), "w").close()
+		getctime = os.path.getctime
+		old = set(old) | {".hidden"}
+		with patch('os.path.getctime', side_effect=lambda path: 0 if os.path.basename(path) in old else getctime(path)), \
+				patch.dict(os.environ, {"MEDIA_DIRECTORY": self.tmpdir.name}), \
+				patch('image_api.session.put', side_effect=fake_images), \
+				patch('logic.insertTrack') as mock_insert, patch('media_api.session.put') as api_put, \
+				patch('schedule_tracker.updateScheduleTracker') as mock_tracker:
+			api_put.return_value = album_response(200)
+			runpy.run_path("new_files.py", run_name="new_files_under_test")
+		self.assertTrue(mock_tracker.call_args.kwargs["success"])
+		return mock_insert, api_put
+
+	def test_an_entirely_new_folder_gets_its_cover(self):
+		mock_insert, api_put = self.run_new_files()
+		mock_insert.assert_called_once()
+		self.assertTrue(api_put.call_args.args[0].endswith("/v3/albums/image"))
+
+	def test_only_recent_files_are_scanned_in_an_existing_folder(self):
+		mock_insert, api_put = self.run_new_files(old=["cover.jpg"])
+		mock_insert.assert_called_once()
+		api_put.assert_not_called()
+
+	def test_a_folder_with_nothing_recent_is_ignored(self):
+		mock_insert, api_put = self.run_new_files(old=["cover.jpg", "A Testing Day.mp3"])
+		mock_insert.assert_not_called()
+		api_put.assert_not_called()
 
 if __name__ == '__main__':
 	no_art_sent.start()

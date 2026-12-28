@@ -3,8 +3,8 @@ from datetime import datetime
 import io
 io.DEFAULT_BUFFER_SIZE = 8192 # Workaround for fingerprints to be consistent with pre-3.14 versions of python
 import taglib, acoustid
-from media_api import insertTrack, set_album_image
-import images
+from media_api import insertTrack, set_album_image, log
+import image_api
 
 
 ## Make sure required environment varibles are set
@@ -77,13 +77,27 @@ def scan_file(path):
 	}
 	return trackdata
 
+def get_art_from_track(path):
+	"""The file's front cover, or else its first picture.  Returns None if there isn't one that can be read, so the track still gets imported."""
+	try:
+		with taglib.File(path) as audio_file:
+			pictures = audio_file.pictures
+	except Exception as error:
+		log("Can't read art from "+path+": "+str(error), error=True)
+		return None
+	if not pictures:
+		return None
+	return next((picture for picture in pictures if picture.picture_type == "Front Cover"), pictures[0]).data
+
 def scan_insert_file(path):
 	trackdata = scan_file(path)
 	if trackdata is None:
 		return
-	image_url = images.send_art(path, trackdata["url"], folder_provenance(path) or "ambiguous")
-	if image_url:
-		trackdata["tags"]["img"] = [{"name": image_url}]
+	art = get_art_from_track(path)
+	if art:
+		image_url = image_api.send_image(art, path, trackdata["url"], folder_provenance(path) or "ambiguous")
+		if image_url:
+			trackdata["tags"]["img"] = [{"name": image_url}]
 	fingerprint = trackdata["fingerprint"] # insertTrack may remove it from trackdata
 	insertTrack(trackdata)
 	return fingerprint
@@ -104,9 +118,9 @@ def send_cover(path, fingerprints):
 		with open(path, "rb") as cover_file:
 			cover = cover_file.read()
 	except OSError as error:
-		images.log("Can't read "+path+": "+str(error))
+		log("Can't read "+path+": "+str(error), error=True)
 		return
-	image_url = images.send_image(cover, path, file_url(path), folder_provenance(path) or "ambiguous")
+	image_url = image_api.send_image(cover, path, file_url(path), folder_provenance(path) or "ambiguous")
 	if image_url:
 		set_album_image(image_url, fingerprints, os.path.dirname(path))
 
