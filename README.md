@@ -26,12 +26,6 @@ To test the script logic with worrying about cronjobs.
 
 Set `entrypoint: pipenv run python -u import.py` in the docker compose file (or equivalent)
 
-## Moving the artist photos to lucos_images
-
-`artist_images.py` is a one-off.  It sends the artist photos and default images from staticmedia.l42.eu to lucos_images, and sets each photo on its artist.  It doesn't replace an artist's image, and is safe to run again.
-
-`docker compose exec media_importer pipenv run python -u artist_images.py`
-
 ## Running locally
 
 Run `pipenv install` to setup
