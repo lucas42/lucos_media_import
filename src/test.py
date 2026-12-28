@@ -26,6 +26,10 @@ os.environ["ENVIRONMENT"] = "testing"
 
 # Units under test
 from logic import scan_file, scan_insert_file
+import images
+
+# Most tests aren't about art, so never send any to lucos_images
+no_art_sent = patch('images.requests.put', side_effect=AssertionError("Unexpected request to lucos_images"))
 
 testcases = [
 	{
@@ -426,5 +430,140 @@ class TestArtistImagesSending(unittest.TestCase):
 		self.assertEqual(put.call_args.kwargs["auth"], ("lucos_media_import-testing", "invalidkey"))
 
 
+import hashlib, subprocess, requests, taglib
+
+ART_PATH = "test_tracks/lockdown-compositions.jpg"
+with open(ART_PATH, "rb") as art_file:
+	ART = art_file.read()
+ART_URL = "http://images.example.org/images/"+hashlib.sha256(ART).hexdigest()
+
+def images_response(status, body=None):
+	response = MagicMock(status_code=status, text="")
+	if status >= 400:
+		response.raise_for_status.side_effect = requests.HTTPError("Status "+str(status))
+	response.json.return_value = body
+	return response
+
+def fake_images(url, **kwargs):
+	return images_response(201, {"url": url})
+
+class ArtTestCase(unittest.TestCase):
+	def setUp(self):
+		self.tmpdir = tempfile.TemporaryDirectory()
+		images.failures_in_a_row = 0
+
+	def tearDown(self):
+		images.failures_in_a_row = 0
+		self.tmpdir.cleanup()
+
+	def track(self, extension, art=True):
+		"""A copy of a test track in the given format, with the art embedded."""
+		path = os.path.join(self.tmpdir.name, ("art." if art else "plain.")+extension)
+		command = ["ffmpeg", "-loglevel", "error", "-y", "-i", "test_tracks/A Testing Day.mp3"]
+		# ffmpeg can't put art in Ogg, so TagLib does that below
+		if art and extension != "ogg":
+			command += ["-i", ART_PATH, "-map", "0:a", "-map", "1", "-c:v", "copy", "-disposition:v", "attached_pic"]
+		else:
+			command += ["-map", "0:a"]
+		subprocess.run(command+[path], check=True)
+		if art and extension == "ogg":
+			self.set_pictures(path, [taglib.Picture(data=ART, mime_type="image/jpeg")])
+		return path
+
+	def set_pictures(self, path, pictures):
+		with taglib.File(path) as audio_file:
+			audio_file.pictures = pictures
+			audio_file.save()
+
+	def scan(self, path, put=fake_images):
+		with patch('images.requests.put', side_effect=put) as mock_put, patch('logic.insertTrack') as mock_insert:
+			scan_insert_file(path)
+		mock_insert.assert_called_once()
+		return mock_insert.call_args[0][0]["tags"], mock_put
+
+class TestEmbeddedArt(ArtTestCase):
+	def test_art_is_sent_and_set_as_img_for_each_format(self):
+		for extension in ["mp3", "ogg", "flac", "m4a"]:
+			with self.subTest(extension):
+				tags, put = self.scan(self.track(extension))
+				self.assertEqual(tags["img"], [{"name": ART_URL}])
+				self.assertEqual(put.call_args.kwargs["files"], {"file": ART})
+				self.assertEqual(put.call_args.kwargs["data"]["provenance"], "ambiguous")
+
+	def test_provenance_comes_from_the_folder(self):
+		folder = os.path.join(self.tmpdir.name, "ceol srl", "bandcamp")
+		os.makedirs(folder)
+		path = shutil.copy(self.track("mp3"), folder)
+		_, put = self.scan(path)
+		self.assertEqual(put.call_args.kwargs["data"]["provenance"], "bandcamp")
+		self.assertTrue(put.call_args.kwargs["data"]["source_uri"].endswith("/ceol srl/bandcamp/art.mp3"))
+
+	def test_front_cover_is_preferred_to_the_first_picture(self):
+		path = self.track("flac", art=False)
+		back = taglib.Picture(data=b"back", mime_type="image/jpeg", picture_type="Back Cover")
+		front = taglib.Picture(data=b"front", mime_type="image/jpeg", picture_type="Front Cover")
+		self.set_pictures(path, [back, front])
+		self.assertEqual(self.scan(path)[1].call_args.kwargs["files"], {"file": b"front"})
+		self.set_pictures(path, [back])
+		self.assertEqual(self.scan(path)[1].call_args.kwargs["files"], {"file": b"back"})
+
+	def test_img_is_only_set_where_missing(self):
+		# The API's `If-None-Match: *` is what stops an existing img being replaced
+		path = self.track("mp3")
+		with patch('images.requests.put', side_effect=fake_images), patch('media_api.session.put') as api_put:
+			scan_insert_file(path)
+		self.assertEqual(api_put.call_args.kwargs["headers"]["If-None-Match"], "*")
+		self.assertEqual(json.loads(api_put.call_args.kwargs["data"])["tags"]["img"], [{"name": ART_URL}])
+
+	def test_a_second_scan_sends_the_same_request(self):
+		path = self.track("mp3")
+		self.assertEqual(self.scan(path)[0], self.scan(path)[0])
+
+	def test_file_without_art_has_no_img_and_sends_nothing(self):
+		tags, put = self.scan(self.track("mp3", art=False))
+		self.assertNotIn("img", tags)
+		put.assert_not_called()
+
+	def test_refused_image_is_not_counted_against_lucos_images(self):
+		path = self.track("mp3")
+		for _ in range(images.FAILURE_LIMIT + 1):
+			tags, put = self.scan(path, put=lambda *a, **k: images_response(415))
+			self.assertNotIn("img", tags)
+			put.assert_called_once()
+		self.assertFalse(images.given_up())
+
+	def test_gives_up_after_five_failures_in_a_row(self):
+		path = self.track("mp3")
+		for failure in [requests.ConnectionError(), images_response(500), images_response(401), images_response(403)]:
+			with self.subTest(failure):
+				images.failures_in_a_row = 0
+				def put(*args, **kwargs):
+					if isinstance(failure, Exception):
+						raise failure
+					return failure
+				for attempt in range(images.FAILURE_LIMIT):
+					self.assertFalse(images.given_up())
+					tags, _ = self.scan(path, put=put)
+					self.assertNotIn("img", tags)
+				self.assertTrue(images.given_up())
+				_, mock_put = self.scan(path, put=put)
+				mock_put.assert_not_called()
+
+	def test_a_success_resets_the_count(self):
+		path = self.track("mp3")
+		for _ in range(2):
+			for _ in range(images.FAILURE_LIMIT - 1):
+				self.scan(path, put=lambda *a, **k: images_response(500))
+			self.scan(path)
+		self.assertFalse(images.given_up())
+
+	@patch('schedule_tracker.updateScheduleTracker')
+	def test_giving_up_is_reported_as_a_failure(self, mock_tracker):
+		images.failures_in_a_row = images.FAILURE_LIMIT
+		with patch.dict(os.environ, {"MEDIA_DIRECTORY": self.tmpdir.name}):
+			runpy.run_path("new_files.py", run_name="new_files_under_test")
+		self.assertFalse(mock_tracker.call_args.kwargs["success"])
+
 if __name__ == '__main__':
+	no_art_sent.start()
 	unittest.main()

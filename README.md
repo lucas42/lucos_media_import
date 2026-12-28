@@ -9,7 +9,7 @@ Scans the filesystem for audio files and writes metadata about them to an API.
 ## Remote Dependencies
 
 * [lucos_media_metadata_api](https://github.com/lucas42/lucos_media_metadata_api)
-* [lucos_images](https://github.com/lucas42/lucos_images) (only for `artist_images.py`)
+* [lucos_images](https://github.com/lucas42/lucos_images)
 
 ## Build-time Dependencies (Installed by Dockerfile)
 
@@ -51,8 +51,8 @@ For local development, these should be stored in a .env file
 * _**MEDIA_PREFIX**_ Added to the start of each track's local path to form the url for that track
 * _**MEDIA_API**_ URL of an instance of [lucos_media_metadata_api](https://github.com/lucas42/lucos_media_metadata_api)
 * _**TRACK_KEY**_ The field to use as the primary key when sending track metadata to the API.  Defaults to _fingerprint_; other option is _url_.
-* _**IMAGES_ORIGIN**_ Base URL of an instance of lucos_images.  Only used by `artist_images.py`
-* _**KEY_LUCOS_IMAGES**_ Key for lucos_images, with the scope `images:write`.  Only used by `artist_images.py`
+* _**IMAGES_ORIGIN**_ Base URL of an instance of lucos_images.  Embedded album art is sent there
+* _**KEY_LUCOS_IMAGES**_ Key for lucos_images, with the scope `images:write`
 
 ## File structure
 

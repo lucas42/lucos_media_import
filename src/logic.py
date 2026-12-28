@@ -3,6 +3,7 @@ import io
 io.DEFAULT_BUFFER_SIZE = 8192 # Workaround for fingerprints to be consistent with pre-3.14 versions of python
 import taglib, acoustid
 from media_api import insertTrack
+import images
 
 
 ## Make sure required environment varibles are set
@@ -69,4 +70,8 @@ def scan_insert_file(path):
 	trackdata = scan_file(path)
 	if trackdata is None:
 		return
+	provenance = trackdata["tags"].get("provenance", [{"name": "ambiguous"}])[0]["name"]
+	image_url = images.send_art(path, trackdata["url"], provenance)
+	if image_url:
+		trackdata["tags"]["img"] = [{"name": image_url}]
 	insertTrack(trackdata)

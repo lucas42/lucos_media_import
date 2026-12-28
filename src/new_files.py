@@ -3,6 +3,7 @@
 import os, sys
 from datetime import datetime, timedelta
 from logic import scan_insert_file
+import images
 from schedule_tracker import updateScheduleTracker
 
 
@@ -49,4 +50,7 @@ for file in recent_files:
 		print("\033[91m ["+datetime.now().isoformat()+"] "+type(error).__name__ + " " + str(error) + " " + file + "\033[0m", file=sys.stderr)
 		errorCount += 1
 
-updateScheduleTracker(success=(errorCount == 0), message="New files import encountered "+str(errorCount)+" errors", job_name="new_files", frequency=60)
+message = "New files import encountered "+str(errorCount)+" errors"
+if images.given_up():
+	message += ", and gave up sending art to lucos_images"
+updateScheduleTracker(success=(errorCount == 0 and not images.given_up()), message=message, job_name="new_files", frequency=60)
