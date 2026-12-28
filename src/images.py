@@ -29,25 +29,32 @@ def send_art(path, source_uri, provenance):
 	if not pictures:
 		return None
 	art = next((picture for picture in pictures if picture.picture_type == "Front Cover"), pictures[0]).data
+	return send_image(art, path, source_uri, provenance)
+
+def send_image(image, path, source_uri, provenance):
+	"""Sends an image found at path to lucos_images.  Returns its URL, or None if it wasn't accepted."""
+	global failures_in_a_row
+	if given_up():
+		return None
 	try:
 		response = requests.put(
-			os.environ["IMAGES_ORIGIN"]+"/images/"+hashlib.sha256(art).hexdigest(),
-			files={"file": art},
+			os.environ["IMAGES_ORIGIN"]+"/images/"+hashlib.sha256(image).hexdigest(),
+			files={"file": image},
 			data={"source_uri": source_uri, "provenance": provenance},
 			auth=(os.environ["SYSTEM"]+"-"+os.environ["ENVIRONMENT"], os.environ["KEY_LUCOS_IMAGES"]),
 			headers={"User-Agent": os.environ["SYSTEM"]}, allow_redirects=False, timeout=60,
 		)
 		if 400 <= response.status_code < 500 and response.status_code not in [401, 403]:
-			log("lucos_images refused art from "+path+": "+str(response.status_code)+" "+response.text.strip())
+			log("lucos_images refused image from "+path+": "+str(response.status_code)+" "+response.text.strip())
 			failures_in_a_row = 0
 			return None
 		response.raise_for_status()
 		url = response.json()["url"]
 	except (requests.RequestException, ValueError) as error:
 		failures_in_a_row += 1
-		log("Failed to send art from "+path+" to lucos_images: "+str(error))
+		log("Failed to send image from "+path+" to lucos_images: "+str(error))
 		if given_up():
-			log("Not sending any more art to lucos_images during this scan")
+			log("Not sending any more images to lucos_images during this scan")
 		return None
 	failures_in_a_row = 0
 	return url

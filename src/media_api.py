@@ -42,3 +42,17 @@ def insertTrack(trackdata):
 		log("No change for track " + url, debug=True)
 	else:
 		log("{} {}".format(trackAction, url))
+
+def set_album_image(image_url, fingerprints, folder):
+	"""Sets the image of whichever album the tracks are on, unless it already has one."""
+	response = session.put(apiurl+"/v3/albums/image", json={"image": image_url, "trackFingerprints": fingerprints}, allow_redirects=False, timeout=60, headers={"If-None-Match": "*", "Authorization":"Bearer "+apiKey, 'User-Agent': os.environ.get("SYSTEM")})
+	if response.status_code == 404 and response.json().get("code") == "no_match":
+		log("No album matches " + folder)
+		return
+	if response.status_code != 200:
+		raise Exception("Status {} setting album image: {}".format(response.status_code, response.text.strip()))
+	albumAction = response.headers.get("Album-Action")
+	if (albumAction == "noChange"):
+		log("No change for album of " + folder, debug=True)
+	else:
+		log("{} {}".format(albumAction, folder))

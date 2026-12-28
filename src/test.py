@@ -518,6 +518,85 @@ class TestEmbeddedArt(ArtTestCase):
 			runpy.run_path("new_files.py", run_name="new_files_under_test")
 		self.assertFalse(mock_tracker.call_args.kwargs["success"])
 
+from logic import choose_cover, scan_folder
+
+def album_response(status, body=None, action="albumUpdated"):
+	response = images_response(status, body)
+	response.headers = {"Album-Action": action}
+	return response
+
+class TestChooseCover(unittest.TestCase):
+	def test_choice(self):
+		for names, expected in [
+			([], None),
+			(["track.mp3", "notes.txt"], None),
+			(["scan.JPG", "track.mp3"], "scan.JPG"),
+			(["back.jpg"], "back.jpg"),
+			(["a.jpg", "b.jpg"], None),
+			(["a.jpg", "Folder.jpg"], "Folder.jpg"),
+			(["front.png", "Cover 2.jpeg", "a.jpg"], "Cover 2.jpeg"),
+			(["cover back.jpg", "front-cd.jpg", "cover_inside.jpg", "inlay front.jpg", "rear cover.jpg"], None),
+			(["discovery.jpg", "b.jpg"], None),
+		]:
+			with self.subTest(names):
+				self.assertEqual(choose_cover(names), expected)
+
+class TestFolderCover(ArtTestCase):
+	def setUp(self):
+		super().setUp()
+		for name in ["A Testing Day.mp3", "No Title.mp3"]:
+			shutil.copy("test_tracks/"+name, self.tmpdir.name)
+		shutil.copy(ART_PATH, os.path.join(self.tmpdir.name, "cover.jpg"))
+
+	def scan_folder(self, api=None, put=fake_images):
+		with patch('images.requests.put', side_effect=put) as images_put, patch('logic.insertTrack'), patch('media_api.session.put') as api_put:
+			api_put.side_effect = [api or album_response(200)]
+			errors = scan_folder(self.tmpdir.name, sorted(os.listdir(self.tmpdir.name)))
+		return errors, images_put, api_put
+
+	def test_cover_is_sent_with_every_fingerprint(self):
+		errors, images_put, api_put = self.scan_folder()
+		self.assertEqual(errors, 0)
+		images_put.assert_called_once()
+		self.assertTrue(images_put.call_args.kwargs["data"]["source_uri"].endswith("/cover.jpg"))
+		self.assertEqual(api_put.call_args.args[0], "http://localhost:000/null/v3/albums/image")
+		self.assertEqual(api_put.call_args.kwargs["headers"]["If-None-Match"], "*")
+		body = api_put.call_args.kwargs["json"]
+		self.assertEqual(body["image"], ART_URL)
+		self.assertEqual(len(body["trackFingerprints"]), 2)
+
+	def test_files_which_cant_be_scanned_are_left_out(self):
+		shutil.copy("test_tracks/Empty.mp3", self.tmpdir.name)
+		errors, _, api_put = self.scan_folder()
+		self.assertEqual(errors, 1)
+		self.assertEqual(len(api_put.call_args.kwargs["json"]["trackFingerprints"]), 2)
+
+	def test_nothing_sent_if_no_file_can_be_scanned(self):
+		os.remove(os.path.join(self.tmpdir.name, "A Testing Day.mp3"))
+		os.remove(os.path.join(self.tmpdir.name, "No Title.mp3"))
+		shutil.copy("test_tracks/Empty.mp3", self.tmpdir.name)
+		errors, images_put, api_put = self.scan_folder()
+		self.assertEqual(errors, 1)
+		images_put.assert_not_called()
+		api_put.assert_not_called()
+
+	def test_nothing_sent_to_api_if_lucos_images_fails(self):
+		for failure in [images_response(415), images_response(401), images_response(500)]:
+			errors, _, api_put = self.scan_folder(put=lambda *a, **k: failure)
+			self.assertEqual(errors, 0)
+			api_put.assert_not_called()
+		self.assertEqual(images.failures_in_a_row, 2)
+
+	def test_no_matching_album_is_not_an_error(self):
+		errors, _, _ = self.scan_folder(api=album_response(404, {"code": "no_match"}))
+		self.assertEqual(errors, 0)
+
+	def test_other_api_errors_are_counted(self):
+		for failure in [album_response(400, {"code": "bad_request"}), album_response(404, {}), album_response(302), requests.ConnectionError()]:
+			with self.subTest(failure):
+				errors, _, _ = self.scan_folder(api=failure)
+				self.assertEqual(errors, 1)
+
 if __name__ == '__main__':
 	no_art_sent.start()
 	unittest.main()

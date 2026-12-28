@@ -1,8 +1,9 @@
-import os, sys, urllib
+import os, re, sys, urllib
+from datetime import datetime
 import io
 io.DEFAULT_BUFFER_SIZE = 8192 # Workaround for fingerprints to be consistent with pre-3.14 versions of python
 import taglib, acoustid
-from media_api import insertTrack
+from media_api import insertTrack, set_album_image
 import images
 
 
@@ -13,8 +14,26 @@ mediaprefix = os.environ.get("MEDIA_PREFIX")
 
 verbose = False
 
+def file_url(path):
+	return mediaprefix + urllib.parse.quote(path, safe='/ ')
+
+# The provenance of files in folders whose source is known, otherwise None
+def folder_provenance(path):
+	provenance_mapping = {
+		'/ceol srl/bandcamp/': 'bandcamp',
+		'/ceol srl/7digital/': '7digital',
+		'/ceol srl/Amazon Music/': 'amazon',
+		'/ceol srl/newgrounds/': 'newgrounds',
+		'/ceol srl/iTunes/': 'itunes',
+		'/ceol srl/qobuz/': 'qobuz',
+	}
+	for path_match, provenance_tag in provenance_mapping.items():
+		if path_match in path:
+			return provenance_tag
+	return None
+
 def scan_file(path):
-	trackurl = mediaprefix + urllib.parse.quote(path, safe='/ ')
+	trackurl = file_url(path)
 	try:
 		filemetadata = taglib.File(path)
 	except OSError:
@@ -40,17 +59,9 @@ def scan_file(path):
 		del tags["artist"]
 
 	# Check whether the file is in a folder of known provenance - if so, set the provenance tag
-	provenance_mapping = {
-		'/ceol srl/bandcamp/': 'bandcamp',
-		'/ceol srl/7digital/': '7digital',
-		'/ceol srl/Amazon Music/': 'amazon',
-		'/ceol srl/newgrounds/': 'newgrounds',
-		'/ceol srl/iTunes/': 'itunes',
-		'/ceol srl/qobuz/': 'qobuz',
-	}
-	for path_match, provenance_tag in provenance_mapping.items():
-		if path_match in path:
-			tags["provenance"] = [{"name": provenance_tag}]
+	provenance = folder_provenance(path)
+	if provenance:
+		tags["provenance"] = [{"name": provenance}]
 
 	duration, fingerprint = acoustid.fingerprint_file(path, maxlength=60)
 
@@ -70,8 +81,57 @@ def scan_insert_file(path):
 	trackdata = scan_file(path)
 	if trackdata is None:
 		return
-	provenance = trackdata["tags"].get("provenance", [{"name": "ambiguous"}])[0]["name"]
-	image_url = images.send_art(path, trackdata["url"], provenance)
+	image_url = images.send_art(path, trackdata["url"], folder_provenance(path) or "ambiguous")
 	if image_url:
 		trackdata["tags"]["img"] = [{"name": image_url}]
+	fingerprint = trackdata["fingerprint"] # insertTrack may remove it from trackdata
 	insertTrack(trackdata)
+	return fingerprint
+
+def choose_cover(names):
+	"""The name of the folder's cover image, or None if it isn't clear which one that is."""
+	candidates = sorted((name for name in names if name.lower().endswith((".jpg", ".jpeg", ".png"))), key=str.lower)
+	if len(candidates) == 1:
+		return candidates[0]
+	for name in candidates:
+		words = set(re.findall("[a-z]+", os.path.splitext(name)[0].lower()))
+		if words & {"cover", "folder", "front"} and not words & {"back", "cd", "inside", "inlay", "rear"}:
+			return name
+	return None
+
+def send_cover(path, fingerprints):
+	try:
+		with open(path, "rb") as cover_file:
+			cover = cover_file.read()
+	except OSError as error:
+		images.log("Can't read "+path+": "+str(error))
+		return
+	image_url = images.send_image(cover, path, file_url(path), folder_provenance(path) or "ambiguous")
+	if image_url:
+		set_album_image(image_url, fingerprints, os.path.dirname(path))
+
+def log_scan_error(error, path):
+	print("\033[91m ["+datetime.now().isoformat()+"] "+type(error).__name__ + " " + str(error) + " " + path + "\033[0m", file=sys.stderr)
+
+def scan_folder(folder, names):
+	"""Imports the folder's files and then sets its cover on their album.  Returns the number of errors."""
+	errors = 0
+	fingerprints = []
+	for name in names:
+		path = os.path.join(folder, name)
+		try:
+			fingerprint = scan_insert_file(path)
+			if fingerprint:
+				fingerprints.append(fingerprint)
+		except Exception as error:
+			log_scan_error(error, path)
+			errors += 1
+	cover = choose_cover(names)
+	if cover and fingerprints:
+		path = os.path.join(folder, cover)
+		try:
+			send_cover(path, fingerprints)
+		except Exception as error:
+			log_scan_error(error, path)
+			errors += 1
+	return errors
