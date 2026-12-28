@@ -439,6 +439,8 @@ ART_URL = "http://images.example.org/images/"+hashlib.sha256(ART).hexdigest()
 
 def images_response(status, body=None):
 	response = MagicMock(status_code=status, text="")
+	if status >= 400:
+		response.raise_for_status.side_effect = requests.HTTPError("Status "+str(status))
 	response.json.return_value = body
 	return response
 
@@ -448,11 +450,10 @@ def fake_images(url, **kwargs):
 class ArtTestCase(unittest.TestCase):
 	def setUp(self):
 		self.tmpdir = tempfile.TemporaryDirectory()
-		self.sender_patch = patch.object(images, "sender", images.ImageSender())
-		self.sender_patch.start()
+		images.failures_in_a_row = 0
 
 	def tearDown(self):
-		self.sender_patch.stop()
+		images.failures_in_a_row = 0
 		self.tmpdir.cleanup()
 
 	def track(self, extension, art=True):
@@ -502,9 +503,9 @@ class TestEmbeddedArt(ArtTestCase):
 		back = taglib.Picture(data=b"back", mime_type="image/jpeg", picture_type="Back Cover")
 		front = taglib.Picture(data=b"front", mime_type="image/jpeg", picture_type="Front Cover")
 		self.set_pictures(path, [back, front])
-		self.assertEqual(images.embedded_art(path), b"front")
+		self.assertEqual(self.scan(path)[1].call_args.kwargs["files"], {"file": b"front"})
 		self.set_pictures(path, [back])
-		self.assertEqual(images.embedded_art(path), b"back")
+		self.assertEqual(self.scan(path)[1].call_args.kwargs["files"], {"file": b"back"})
 
 	def test_img_is_only_set_where_missing(self):
 		# The API's `If-None-Match: *` is what stops an existing img being replaced
@@ -529,22 +530,22 @@ class TestEmbeddedArt(ArtTestCase):
 			tags, put = self.scan(path, put=lambda *a, **k: images_response(415))
 			self.assertNotIn("img", tags)
 			put.assert_called_once()
-		self.assertFalse(images.sender.given_up)
+		self.assertFalse(images.given_up())
 
 	def test_gives_up_after_five_failures_in_a_row(self):
 		path = self.track("mp3")
 		for failure in [requests.ConnectionError(), images_response(500), images_response(401), images_response(403)]:
 			with self.subTest(failure):
-				images.sender.failures_in_a_row = 0
+				images.failures_in_a_row = 0
 				def put(*args, **kwargs):
 					if isinstance(failure, Exception):
 						raise failure
 					return failure
 				for attempt in range(images.FAILURE_LIMIT):
-					self.assertFalse(images.sender.given_up)
+					self.assertFalse(images.given_up())
 					tags, _ = self.scan(path, put=put)
 					self.assertNotIn("img", tags)
-				self.assertTrue(images.sender.given_up)
+				self.assertTrue(images.given_up())
 				_, mock_put = self.scan(path, put=put)
 				mock_put.assert_not_called()
 
@@ -554,11 +555,11 @@ class TestEmbeddedArt(ArtTestCase):
 			for _ in range(images.FAILURE_LIMIT - 1):
 				self.scan(path, put=lambda *a, **k: images_response(500))
 			self.scan(path)
-		self.assertFalse(images.sender.given_up)
+		self.assertFalse(images.given_up())
 
 	@patch('schedule_tracker.updateScheduleTracker')
 	def test_giving_up_is_reported_as_a_failure(self, mock_tracker):
-		images.sender.failures_in_a_row = images.FAILURE_LIMIT
+		images.failures_in_a_row = images.FAILURE_LIMIT
 		with patch.dict(os.environ, {"MEDIA_DIRECTORY": self.tmpdir.name}):
 			runpy.run_path("new_files.py", run_name="new_files_under_test")
 		self.assertFalse(mock_tracker.call_args.kwargs["success"])

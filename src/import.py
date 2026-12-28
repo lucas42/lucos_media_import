@@ -154,8 +154,8 @@ for top_dir in top_level_entries:
 # and post result to schedule-tracker.
 clear_checkpoint()
 message = "Import encountered "+str(errorCount)+" errors"
-if images.sender.given_up:
+if images.given_up():
 	message += ", and gave up sending art to lucos_images"
-updateScheduleTracker(success=(errorCount == 0 and not images.sender.given_up), message=message, job_name="all_files", frequency=(7 * 24 * 60 * 60))
+updateScheduleTracker(success=(errorCount == 0 and not images.given_up()), message=message, job_name="all_files", frequency=(7 * 24 * 60 * 60))
 
 os.remove("import.lock")

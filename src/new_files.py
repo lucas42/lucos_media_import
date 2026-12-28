@@ -51,6 +51,6 @@ for file in recent_files:
 		errorCount += 1
 
 message = "New files import encountered "+str(errorCount)+" errors"
-if images.sender.given_up:
+if images.given_up():
 	message += ", and gave up sending art to lucos_images"
-updateScheduleTracker(success=(errorCount == 0 and not images.sender.given_up), message=message, job_name="new_files", frequency=60)
+updateScheduleTracker(success=(errorCount == 0 and not images.given_up()), message=message, job_name="new_files", frequency=60)

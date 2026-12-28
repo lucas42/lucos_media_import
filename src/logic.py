@@ -71,7 +71,7 @@ def scan_insert_file(path):
 	if trackdata is None:
 		return
 	provenance = trackdata["tags"].get("provenance", [{"name": "ambiguous"}])[0]["name"]
-	image_url = images.sender.send_art(path, trackdata["url"], provenance)
+	image_url = images.send_art(path, trackdata["url"], provenance)
 	if image_url:
 		trackdata["tags"]["img"] = [{"name": image_url}]
 	insertTrack(trackdata)
