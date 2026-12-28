@@ -19,6 +19,11 @@ os.environ["SCHEDULE_TRACKER_ENDPOINT"] = "http://localhost:000/v2/report-status
 # (Shouldn't actually be called — loganneRequest is mocked in tests that exercise it)
 os.environ["LOGANNE_ENDPOINT"] = "http://localhost:000/events"
 
+# Settings for artist_images (every request is mocked in its tests)
+os.environ["IMAGES_ORIGIN"] = "http://images.example.org"
+os.environ["KEY_LUCOS_IMAGES"] = "invalidkey"
+os.environ["ENVIRONMENT"] = "testing"
+
 # Units under test
 from logic import scan_file, scan_insert_file
 
@@ -373,6 +378,52 @@ class TestImportCheckpointsWithinTopLevelDir(unittest.TestCase):
 		self.assertTrue(any("ambient" in u for u in scanned_urls), "the new directory should still be scanned")
 		self.assertTrue(any("Yes" in u for u in scanned_urls), "the remaining subdir of the in-progress directory should be scanned")
 		self.assertFalse(os.path.exists(self._checkpoint_path()), "reaching the end of the scan clears the checkpoint")
+
+
+import artist_images
+
+def artist_track(*artist_ids):
+	tags = [{"name": "Artist "+str(i), "uri": "http://manager.example.org/artists/"+str(i)} for i in artist_ids]
+	return {"tags": {"artist": tags} if tags else {}}
+
+class TestArtistImagesLinking(unittest.TestCase):
+	def link(self, tracks, artist=None):
+		responses = {"/v3/tracks": {"tracks": tracks}, "/v3/artists/7": artist}
+		with patch('artist_images.api_get', side_effect=lambda path, params=None: responses[path]), patch('artist_images.session.put') as put:
+			reason = artist_images.link_photo("some-mbid", "http://images.example.org/images/abc")
+		return reason, put
+
+	def test_sets_image_on_the_only_artist(self):
+		reason, put = self.link([artist_track(7), artist_track(7)], {"name": "Artist 7"})
+		self.assertIsNone(reason)
+		self.assertEqual(put.call_args.kwargs["json"], {"name": "Artist 7", "image": "http://images.example.org/images/abc"})
+
+	def test_keeps_an_existing_image(self):
+		reason, put = self.link([artist_track(7)], {"name": "Artist 7", "image": "http://example.org/other.jpg"})
+		self.assertIn("different image", reason)
+		put.assert_not_called()
+
+	def test_second_run_counts_as_linked_without_writing(self):
+		reason, put = self.link([artist_track(7)], {"name": "Artist 7", "image": "http://images.example.org/images/abc"})
+		self.assertIsNone(reason)
+		put.assert_not_called()
+
+	def test_ambiguous_or_missing_artists_are_left_for_a_person(self):
+		for tracks in [[], [artist_track(7), artist_track(8)], [artist_track(7, 8)], [artist_track(7), artist_track()]]:
+			reason, put = self.link(tracks)
+			self.assertIsNotNone(reason)
+			put.assert_not_called()
+
+class TestArtistImagesSending(unittest.TestCase):
+	@patch('artist_images.requests.put')
+	@patch('artist_images.requests.get')
+	def test_sends_file_under_its_hash_with_provenance(self, get, put):
+		get.return_value.content = b"image bytes"
+		put.return_value.json.return_value = {"url": "http://images.example.org/images/x"}
+		self.assertEqual(artist_images.send_image("music-pic.png", "self-made"), "http://images.example.org/images/x")
+		self.assertEqual(put.call_args.args[0], "http://images.example.org/images/de7030234493a8bea844dbe1d8676e68a2c1a4b014c721f0425a22b6df66faec")
+		self.assertEqual(put.call_args.kwargs["data"], {"source_uri": "https://staticmedia.l42.eu/music-pic.png", "provenance": "self-made"})
+		self.assertEqual(put.call_args.kwargs["auth"], ("lucos_media_import-testing", "invalidkey"))
 
 
 if __name__ == '__main__':
