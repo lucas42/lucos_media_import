@@ -3,7 +3,7 @@
 import os, sys, signal
 from logic import scan_folder
 import image_api
-from loganne import loganneRequest
+from loganne import updateLoganne
 from schedule_tracker import updateScheduleTracker
 from checkpoint import load_checkpoint, save_checkpoint, clear_checkpoint
 from datetime import datetime
@@ -49,18 +49,20 @@ signal.signal(signal.SIGTERM, handle_sigterm)
 
 # Record in loganne that the script has started
 if is_resuming:
-	loganneRequest({
-		"type": "import",
-		"humanReadable": "Resuming interrupted scan of media library",
-		"dir": dirpath,
-	})
+	updateLoganne(
+		type="import",
+		humanReadable="Resuming interrupted scan of media library",
+		level="routine",
+		dir=dirpath,
+	)
 	print("["+datetime.now().isoformat()+"] Resuming interrupted scan of "+dirpath)
 else:
-	loganneRequest({
-		"type": "import",
-		"humanReadable": "Scanning for new tracks to include in media library",
-		"dir": dirpath,
-	})
+	updateLoganne(
+		type="import",
+		humanReadable="Scanning for new tracks to include in media library",
+		level="routine",
+		dir=dirpath,
+	)
 	print("["+datetime.now().isoformat()+"] Starting scan of "+dirpath)
 
 # Get top-level entries in sorted order (deterministic, so resume skips the right dirs)

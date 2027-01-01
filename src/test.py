@@ -15,9 +15,10 @@ os.environ["KEY_LUCOS_MEDIA_METADATA_API"] = "invalidkey"
 os.environ["SYSTEM"] = "lucos_media_import"
 os.environ["SCHEDULE_TRACKER_ENDPOINT"] = "http://localhost:000/v2/report-status"
 
-# Set LOGANNE_ENDPOINT to a broken value so loganne imports cleanly
-# (Shouldn't actually be called — loganneRequest is mocked in tests that exercise it)
+# Set LOGANNE_ENDPOINT and its key to broken values so loganne imports cleanly
+# (Shouldn't actually be called — loganne is mocked in tests that exercise it)
 os.environ["LOGANNE_ENDPOINT"] = "http://localhost:000/events"
+os.environ["KEY_LUCOS_LOGANNE"] = "invalidkey"
 
 # Settings for images (every request is mocked in its tests)
 os.environ["IMAGES_ORIGIN"] = "http://images.example.org"
@@ -305,7 +306,37 @@ class TestImportCheckpointsWithinTopLevelDir(unittest.TestCase):
 		return os.path.join(self.state_dir, "import_checkpoint.json")
 
 	@patch('schedule_tracker.updateScheduleTracker')
-	@patch('loganne.loganneRequest')
+	@patch('loganne.session.post')
+	@patch('logic.insertTrack')
+	def test_loganne_events(self, mock_insert, mock_post, mock_tracker):
+		"""Checks the whole body of each event sent, as other systems read them."""
+		for human_readable, checkpoint in [
+			("Scanning for new tracks to include in media library", None),
+			("Resuming interrupted scan of media library", {"root_files_done": True, "completed_dirs": [], "current_dir": None}),
+		]:
+			if checkpoint:
+				with open(self._checkpoint_path(), "w") as f:
+					json.dump(checkpoint, f)
+			mock_post.reset_mock()
+			runpy.run_path("import.py", run_name="import_under_test")
+			mock_post.assert_called_once()
+			self.assertEqual(mock_post.call_args.kwargs["json"], {
+				"type": "import",
+				"source": "lucos_media_import",
+				"humanReadable": human_readable,
+				"level": "routine",
+				"dir": self.media_dir,
+			})
+
+	def test_startup_refused_without_loganne_variables(self):
+		for name in ["SYSTEM", "LOGANNE_ENDPOINT", "KEY_LUCOS_LOGANNE"]:
+			for value in ["", " "]:
+				result = subprocess.run(["sh", "startup.sh"], env={**os.environ, name: value}, capture_output=True, text=True, timeout=10)
+				self.assertEqual(result.returncode, 1)
+				self.assertEqual(result.stderr, name+" environment variable not set\n")
+
+	@patch('schedule_tracker.updateScheduleTracker')
+	@patch('loganne.updateLoganne')
 	@patch('logic.insertTrack')
 	def test_loose_root_files_and_subdirs_all_scanned_and_checkpoint_cleared(self, mock_insert, mock_loganne, mock_tracker):
 		"""A top-level dir's own loose root file and its subdirectories are all scanned in one run, which then clears the checkpoint."""
@@ -324,7 +355,7 @@ class TestImportCheckpointsWithinTopLevelDir(unittest.TestCase):
 		mock_tracker.assert_called_with(success=True, message=unittest.mock.ANY, job_name="all_files", frequency=7 * 24 * 60 * 60)
 
 	@patch('schedule_tracker.updateScheduleTracker')
-	@patch('loganne.loganneRequest')
+	@patch('loganne.updateLoganne')
 	@patch('logic.insertTrack')
 	def test_resume_skips_completed_subdir_but_scans_the_remaining_one(self, mock_insert, mock_loganne, mock_tracker):
 		"""A checkpoint left mid-way through a top-level dir's subdirectories is honoured on resume — the completed subdir isn't rescanned."""
@@ -350,7 +381,7 @@ class TestImportCheckpointsWithinTopLevelDir(unittest.TestCase):
 		self.assertFalse(os.path.exists(self._checkpoint_path()), "reaching the end of the scan clears the checkpoint")
 
 	@patch('schedule_tracker.updateScheduleTracker')
-	@patch('loganne.loganneRequest')
+	@patch('loganne.updateLoganne')
 	@patch('logic.insertTrack')
 	def test_new_earlier_sorting_dir_does_not_clobber_in_progress_dir_checkpoint(self, mock_insert, mock_loganne, mock_tracker):
 		"""A new top-level directory that sorts before the in-progress one (e.g. `ambient` before `artists`) must not
