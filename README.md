@@ -45,6 +45,7 @@ which will check various calls to the scan_file() function, relying on files in 
 ## Environment Variables
 For local development, these should be stored in a .env file
 
+* _**SYSTEM**_, _**LOGANNE_ENDPOINT**_ and _**KEY_LUCOS_LOGANNE**_ This system's name, where to send [lucos_loganne](https://github.com/lucas42/lucos_loganne) events, and the key to send with them.  The container won't start without all three
 * _**MEDIA_DIRECTORY**_ The directory in which to look for audio files to import
 * _**MEDIA_PREFIX**_ Added to the start of each track's local path to form the url for that track
 * _**MEDIA_API**_ URL of an instance of [lucos_media_metadata_api](https://github.com/lucas42/lucos_media_metadata_api)
